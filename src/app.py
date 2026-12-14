@@ -80,6 +80,15 @@ class Window(QMainWindow):
         self.clear.clicked.connect(self.clear_files)
         for button in [self.pick, self.remove, self.clear]: bar.addWidget(button)
         bar.addStretch()
+        self.convert_mode = QPushButton(tr('변환'))
+        self.edit_mode = QPushButton(tr('데이터 조절'))
+        for mode in (self.convert_mode, self.edit_mode):
+            mode.setCheckable(True)
+            mode.setAutoExclusive(True)
+            mode.setStyleSheet('QPushButton {padding:6px 12px} QPushButton:checked {background:#365fd5;color:white;border-color:#365fd5}')
+            bar.addWidget(mode)
+        self.convert_mode.setChecked(True)
+        self.edit_mode.toggled.connect(self.switch_mode)
         layout.addLayout(bar)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels([tr('파일'), tr('파일 정보'), tr('변환 형식'), tr('상태 / 결과')])
@@ -104,7 +113,10 @@ class Window(QMainWindow):
         self.same_folder.setToolTip(tr('각 파일이 있는 폴더에 변환 결과를 저장합니다.'))
         self.same_folder.toggled.connect(self.update_save_controls)
         dest.addWidget(self.same_folder)
-        layout.addLayout(dest)
+        self.destination = QWidget()
+        dest.setContentsMargins(0,0,0,0)
+        self.destination.setLayout(dest)
+        layout.addWidget(self.destination)
         self.progress = QProgressBar()
         self.progress.setValue(0)
         layout.addWidget(self.progress)
@@ -260,12 +272,54 @@ class Window(QMainWindow):
     def dropEvent(self, event):
         self.add_files([u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()])
         event.acceptProposedAction()
+    def switch_mode(self, editing):
+        self.table.setColumnHidden(2, editing)
+        self.start.setText(tr('데이터 조절') if editing else tr('변환 시작'))
+        for widget in (self.destination, self.open, self.cancel, self.progress):
+            widget.setVisible(not editing)
+        if editing and (len(self.entries) == 1 or len(self.table.selectionModel().selectedRows()) == 1):
+            self.begin()
+
+    def edit_file(self, path):
+        from editor import Editor
+        from shell_menu import AUDIO_INPUTS
+        path = Path(path).resolve()
+        if path.suffix.lower()[1:] not in IMAGES | (MEDIA - AUDIO_INPUTS):
+            self.notify(tr('데이터 조절'), tr('지원하지 않는 파일 형식입니다.'), 'error')
+            return
+        try:
+            self.editor = Editor(path, Worker)
+        except Exception as error:
+            self.notify(tr('데이터 조절'), str(error), 'error')
+            return
+        self.editor.finished.connect(self.resume_main)
+        self.editor.show()
+        self.hide()
+
+    def resume_main(self):
+        self.show()
+        self.editor.deleteLater()
+        self.editor = None
+
     def choose_files(self):
-        patterns = ' '.join('*.' + e for e in sorted(IMAGES | MEDIA | {'pdf', 'docx', 'ppt', 'pptx', 'hwp', 'hwpx'}))
+        if self.edit_mode.isChecked():
+            from shell_menu import AUDIO_INPUTS
+            patterns = ' '.join('*.' + ext for ext in sorted(IMAGES | (MEDIA - AUDIO_INPUTS)))
+            path, _ = QFileDialog.getOpenFileName(self, tr('데이터 조절'), '', tr('지원 파일 ({v0});;모든 파일 (*)', v0=patterns))
+            if path:
+                self.edit_file(path)
+            return
+        patterns = ' '.join('*.' + e for e in sorted(IMAGES | MEDIA | {'txt', 'pdf', 'docx', 'ppt', 'pptx', 'hwp', 'hwpx'}))
         paths, _ = QFileDialog.getOpenFileNames(self, tr('변환할 파일 선택'), '', tr('지원 파일 ({v0});;모든 파일 (*)', v0=patterns))
         self.add_files(paths)
     def add_files(self, paths):
         if self.busy(): return
+        if self.edit_mode.isChecked():
+            if len(paths) == 1:
+                self.edit_file(paths[0])
+            elif paths:
+                self.notify(tr('데이터 조절'), tr('파일을 하나만 선택해 주세요.'))
+            return
         errors = []
         added, duplicates = 0, 0
         known = {str(e['path']).lower() for e in self.entries}
@@ -353,6 +407,8 @@ class Window(QMainWindow):
         if Path(path).is_dir(): QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         else: self.notify(tr('저장 폴더가 아직 없습니다'), tr('변환을 시작하면 자동으로 생성됩니다.'))
     def set_busy(self, busy):
+        self.convert_mode.setEnabled(not busy)
+        self.edit_mode.setEnabled(not busy)
         for widget in [self.pick, self.remove, self.clear, self.drop, self.same_folder, self.start, self.language_picker]: widget.setEnabled(not busy)
         self.folder.setEnabled(not busy and not self.same_folder.isChecked())
         self.browse.setEnabled(not busy and not self.same_folder.isChecked())
@@ -360,6 +416,15 @@ class Window(QMainWindow):
         self.cancel.setEnabled(busy)
     def begin(self):
         if self.busy() or not self.entries: return
+        if self.edit_mode.isChecked():
+            rows = self.table.selectionModel().selectedRows()
+            if len(self.entries) == 1:
+                self.edit_file(self.entries[0]['path'])
+            elif len(rows) == 1:
+                self.edit_file(self.entries[rows[0].row()]['path'])
+            else:
+                self.notify(tr('데이터 조절'), tr('파일을 하나만 선택해 주세요.'))
+            return
         reverse = [i for i,e in enumerate(self.entries) if e['meta']['kind'] == 'pdf' and self.table.cellWidget(i, 2).currentData() in {'ppt', 'pptx'}]
         if reverse:
             from office import backend
@@ -441,6 +506,9 @@ class Window(QMainWindow):
             self.notify(tr('취소하고 있습니다'), tr('작업을 정리하고 있습니다. 잠시만 기다려 주세요.'))
     def show_result(self, row, col):
         entry = self.entries[row]
+        if self.edit_mode.isChecked():
+            self.edit_file(entry['path'])
+            return
         if entry['state'] == '완료': QDesktopServices.openUrl(QUrl.fromLocalFile(entry['result']))
         elif entry['state'] == '실패': QMessageBox.warning(self, tr('변환 오류 안내'), entry['result'])
     def closeEvent(self, event):
@@ -483,7 +551,14 @@ if __name__ == '__main__':
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
     app.setApplicationName('Simple File Converter')
-    if '--context-convert' in sys.argv:
+    if len(sys.argv) == 3 and sys.argv[1] == '--edit':
+        from editor import Editor
+        try:
+            window = Editor(Path(sys.argv[2]).resolve(), Worker)
+        except Exception as error:
+            QMessageBox.warning(None, app.applicationName(), str(error))
+            sys.exit(1)
+    elif '--context-convert' in sys.argv:
         from quick_convert import QuickConvert
         index = sys.argv.index('--context-convert')
         if len(sys.argv) != index + 3:

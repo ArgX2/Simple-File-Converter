@@ -24,7 +24,9 @@ class ShellMenuTests(unittest.TestCase):
         for path, values in self.registry.data.items():
             if path.startswith(shell_menu.CLASSES + '\\' + group + '\\shell\\') and path.endswith('\\command'):
                 commands.append(values[''][0])
-        self.assertEqual(len(commands), 6)
+        self.assertEqual(len(commands), 7)
+        self.assertIn('--edit "%1"', commands[0])
+        self.assertEqual(shell_menu.formats_for("txt"), ["pdf"])
         for fmt in ['jpg', 'webp', 'bmp', 'tiff', 'gif', 'pdf']:
             expected = f'"C:\\Example Folder\\Simple File Converter.exe" --context-convert {fmt} "%1"'
             self.assertIn(expected, commands)

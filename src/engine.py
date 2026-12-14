@@ -26,6 +26,8 @@ def inspect(path):
     if ext in {'hwp', 'hwpx'}:
         if not path.is_file() or path.stat().st_size == 0: raise ValueError(tr('파일이 비어 있거나 찾을 수 없습니다. 원본을 확인해 주세요.'))
         return {'kind': 'hangul', 'formats': (['hwpx', 'pdf'] if ext == 'hwp' else ['hwp', 'pdf']), 'detail': ext.upper()}
+    if ext == 'txt':
+        return {'kind': 'text', 'formats': ['pdf'], 'detail': 'TXT'}
     if ext == 'docx':
         if not path.is_file() or path.stat().st_size == 0: raise ValueError(tr('파일이 비어 있거나 찾을 수 없습니다. 원본을 확인해 주세요.'))
         from document import validate_docx
@@ -115,7 +117,14 @@ def convert(src, fmt, folder, meta=None, cancel=None, progress=lambda text: None
     with tempfile.TemporaryDirectory(prefix='.converter-', dir=folder) as temp:
         stage = Path(temp)
         dst = stage / (src.stem + '.' + fmt)
-        if meta['kind'] == 'hangul' or (meta['kind'] == 'pdf' and fmt in {'hwp', 'hwpx'}):
+        if meta['kind'] == 'text':
+            from media_edit import text_pdf
+            text_pdf(src, dst, cancel)
+        elif meta['kind'] == 'edit':
+            from media_edit import render
+            dst = stage / (src.stem + '_edited.' + fmt)
+            render(src, dst, meta, cancel, progress)
+        elif meta['kind'] == 'hangul' or (meta['kind'] == 'pdf' and fmt in {'hwp', 'hwpx'}):
             from hangul import convert_hangul
             convert_hangul(src, dst, cancel, progress)
         elif meta['kind'] == 'document':

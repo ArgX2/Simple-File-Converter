@@ -2,14 +2,15 @@
 from i18n import tr
 import sys
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QIcon, QDesktopServices
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QMessageBox, QApplication
 from engine import imperfect_for_extension
 from document import quality_note
 
 class QuickConvert(QWidget):
-    def __init__(self, paths, fmt, worker_type):
+    completed = Signal()
+    def __init__(self, paths, fmt, worker_type, options=None, folder=None):
         super().__init__()
         self.setWindowTitle('Simple File Converter')
         self.setWindowIcon(QIcon(str(Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'sfc.ico')))
@@ -20,8 +21,9 @@ class QuickConvert(QWidget):
         self.paths = [Path(path) for path in paths]
         if len(self.paths) != 1:
             raise ValueError('Explorer conversion accepts one file at a time.')
-        jobs = [(row, path, fmt, None) for row, path in enumerate(self.paths)]
-        self.worker = worker_type(jobs, None)
+        jobs = [(row, path, fmt, options) for row, path in enumerate(self.paths)]
+        self.worker = worker_type(jobs, folder)
+        self.options = options
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         self.title = QLabel(tr('파일을 변환하고 있습니다'))
@@ -76,6 +78,9 @@ class QuickConvert(QWidget):
         if failures and any(t in self.result.lower() for t in ['80070520', 'logon', 'sign in', 'signin', '로그인', 'authentication', 'activation', '제품 인증']):
             if QMessageBox.question(self, tr('Office 로그인 확인'), tr('Office 연결에 문제가 있습니다. 로그인 페이지를 열까요?\nWindows 세션 오류는 앱 재실행이 필요할 수 있습니다.'), QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
                 QDesktopServices.openUrl(QUrl('https://www.office.com/login'))
+        if self.options and completed:
+            output = Path(self.result)
+            self.message.setText(f'{self.paths[0].stat().st_size/1e6:g} MB → {output.stat().st_size/1e6:g} MB\n{output}')
         self.timer.start(2500)
     def show_details(self):
         self.timer.stop()
@@ -89,4 +94,7 @@ class QuickConvert(QWidget):
     def closeEvent(self, event):
         if self.worker.isRunning():
             self.stop(); event.ignore()
-        else: event.accept()
+        else:
+            event.accept()
+            if self.state == '완료':
+                self.completed.emit()
